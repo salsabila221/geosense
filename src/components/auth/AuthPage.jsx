@@ -6,6 +6,9 @@ import { Label } from "@/components/ui/label"
 // 1. IMPORT LIBRARY GOOGLE AUTH RESMI
 import { GoogleLogin } from "@react-oauth/google"
 
+// --- CONSTANT URL BACKEND HUGGING FACE ---
+const API_BASE_URL = "https://aruuna-geosense-backend.hf.space"
+
 export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackToDashboard }) {
   const [activeTab, setActiveTab] = useState(initialTab) 
   const [chooseAdmin, setChooseAdmin] = useState(false) // false = User, true = Admin
@@ -36,8 +39,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
     const tokenDariGoogle = credentialResponse.credential
     
     try {
-      // Kirim ID Token mentah ke backend FastAPI kalian untuk diverifikasi & cek DB
-      const response = await fetch("http://localhost:8000/api/auth/google", {
+      // Kirim ID Token mentah ke backend FastAPI di Hugging Face
+      const response = await fetch(`${API_BASE_URL}/api/auth/google`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: tokenDariGoogle })
@@ -51,18 +54,17 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
       }
 
       if (result.is_new_user) {
-        // --- KONDISI A: EMAIL BELUM ADA DI SQLITE (WARGA BARU) ---
+        // --- KONDISI A: EMAIL BELUM ADA DI DATABASE ---
         setGoogleUser({ email: result.email, name: result.name })
         setFullnameOnboarding(result.name) // Isi otomatis nama dari Google
         setIsOnboarding(true) // Alihkan ke layar isi Telegram
       } else {
         // --- KONDISI B: USER LAMA ATAU ADMIN ---
-        // UPDATE: Sekarang ikut mengirimkan result.name ke App.jsx
         onLoginSuccess(result.is_admin, result.name)
       }
     } catch (err) {
       console.error("Gagal koneksi ke backend:", err)
-      alert("Gagal terhubung ke server backend FastAPI. Pastikan backend sudah menyala di localhost:8000!")
+      alert("Gagal terhubung ke server backend FastAPI Hugging Face.")
     }
   }
 
@@ -71,8 +73,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
     e.preventDefault()
     
     try {
-      // Kirim data lengkap ke backend untuk di-INSERT ke tabel 'users' SQLite
-      const response = await fetch("http://localhost:8000/api/auth/google/register", {
+      // Kirim data lengkap ke backend Hugging Face untuk dimasukkan ke database
+      const response = await fetch(`${API_BASE_URL}/api/auth/google/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -87,7 +89,6 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
       if (response.ok) {
         alert("Pendaftaran berhasil! Akun Anda telah terintegrasi dengan Telegram EWS.")
         setIsOnboarding(false)
-        // UPDATE: Mengirimkan status user biasa (false) dan nama lengkap onboarding-nya
         onLoginSuccess(false, fullnameOnboarding) 
       } else {
         alert(result.detail || "Gagal menyimpan data pendaftaran.")
