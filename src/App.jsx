@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react"
-import { io } from "socket.io-client" // Import Socket.IO Client
 import Header from "@/components/layout/Header"
 import HeroSection from "@/components/dashboard/HeroSection"
 import LiveMap from "@/components/dashboard/LiveMap"
@@ -7,6 +6,10 @@ import VibrationChart from "@/components/dashboard/VibrationChart"
 import Footer from "@/components/layout/Footer"
 import AuthPage from "@/components/auth/AuthPage"
 import { Button } from "@/components/ui/button"
+
+// --- URL BACKEND HUGGING FACE KAMU ---
+const API_BASE_URL = "https://aruuna-geosense-backend.hf.space"
+const WS_BASE_URL = "wss://aruuna-geosense-backend.hf.space/ws/telemetry"
 
 export default function App() {
   const [isAdmin, setIsAdmin] = useState(false)
@@ -32,26 +35,23 @@ export default function App() {
     { id: 2, name: "Rian Aditya", email: "rian@email.com", telegram: "@rian_adit" },
   ])
 
-  // ================= PIPELINE SOCKET.IO (LIVE DATA FROM BACKEND NODE.JS) =================
+  // ================= PIPELINE NATIVE WEBSOCKET (FASTAPI HUGGING FACE) =================
   useEffect(() => {
-    // Hubungkan ke Backend Node.js Port 5000
-    const socket = io("http://localhost:5000")
+    // Connect ke WebSocket FastAPI
+    const ws = new WebSocket(WS_BASE_URL)
 
-    socket.on("connect", () => {
-      console.log("⚡ Terhubung ke Backend GeoSense via Socket.IO")
+    ws.onopen = () => {
+      console.log("⚡ Terhubung ke FastAPI Backend via WebSocket")
       setLastUpdated("Terhubung ke Server")
-    })
+    }
 
-    socket.on("geosense_update", (dataFromServer) => {
+    ws.onmessage = (event) => {
       try {
+        const dataFromServer = JSON.parse(event.data)
+        
         // 1. Update Status Kebencanaan (Aman / Siaga / Warning)
         if (dataFromServer.status) {
-          const rawStatus = dataFromServer.status.toUpperCase()
-          let displayStatus = "Aman"
-          if (rawStatus === "SIAGA") displayStatus = "Siaga"
-          if (rawStatus === "WASPADA" || rawStatus === "WARNING") displayStatus = "Warning"
-          
-          setSystemStatus(displayStatus)
+          setSystemStatus(dataFromServer.status)
         }
 
         // 2. Format Timestamp Update
@@ -59,11 +59,11 @@ export default function App() {
           ? new Date(dataFromServer.timestamp * 1000) 
           : new Date()
         const timeStr = dateObj.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-        setLastUpdated(`Live (${dataFromServer.kondisi_tanah || 'Sensor'}) • ${timeStr} WIB`)
+        setLastUpdated(`Live Sensor • ${timeStr} WIB`)
 
-        // 3. Update Nilai Getaran (Amplitudo Peak-to-Peak) & Streaming Chart Data
-        if (dataFromServer.p2p_amplitude !== undefined) {
-          const ampVal = parseFloat(dataFromServer.p2p_amplitude)
+        // 3. Update Nilai Getaran & Streaming Chart Data
+        if (dataFromServer.vibration !== undefined) {
+          const ampVal = parseFloat(dataFromServer.vibration)
           setLiveVibration(ampVal)
 
           // Masukkan data baru ke antrean grafik (Simpan 10 data terakhir)
@@ -73,23 +73,23 @@ export default function App() {
           })
         }
 
-        // 4. Update Aktivitas ML
-        if (dataFromServer.aktivitas) {
-          setMlActivity(dataFromServer.aktivitas.toUpperCase())
-        }
-
       } catch (error) {
         console.error("Gagal membaca payload data:", error)
       }
-    })
+    }
 
-    socket.on("disconnect", () => {
+    ws.onerror = (err) => {
+      console.error("⚠️ WebSocket Error:", err)
+      setLastUpdated("Error Server")
+    }
+
+    ws.onclose = () => {
       console.warn("⚠️ Koneksi ke server terputus")
       setLastUpdated("Server Offline")
-    })
+    }
 
     return () => {
-      socket.disconnect()
+      ws.close()
     }
   }, [])
 
@@ -102,7 +102,7 @@ export default function App() {
     }
   }
 
-  // ================= SINKRONISASI API OVERRIDE KE BACKEND =================
+  // ================= SINKRONISASI API OVERRIDE KE BACKEND FASTAPI =================
   const executeStatusUpdate = async (status) => {
     setIsConfirmOpen(false)
     
@@ -114,8 +114,8 @@ export default function App() {
     setLastUpdated(`Dipaksa Admin • ${timeString} WIB`)
     
     try {
-      // Tembak API Backend Node.js Port 5000
-      await fetch(`http://localhost:5000/api/admin/override?status=${status}`, {
+      // Tembak API Backend FastAPI di Hugging Face
+      await fetch(`${API_BASE_URL}/api/admin/override?status=${status}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
