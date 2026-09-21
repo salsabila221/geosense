@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react"
+import { io } from "socket.io-client"
 import Header from "@/components/layout/Header"
 import HeroSection from "@/components/dashboard/HeroSection"
 import LiveMap from "@/components/dashboard/LiveMap"
@@ -7,9 +8,8 @@ import Footer from "@/components/layout/Footer"
 import AuthPage from "@/components/auth/AuthPage"
 import { Button } from "@/components/ui/button"
 
-// --- URL BACKEND HUGGING FACE KAMU ---
-const API_BASE_URL = "https://aruuna-geosense-backend.hf.space"
-const WS_BASE_URL = "wss://aruuna-geosense-backend.hf.space/ws/telemetry"
+// ================= KONFIGURASI ENDPOINT LOKAL =================
+const API_BASE_URL = "http://localhost:8000"
 
 export default function App() {
   const [isAdmin, setIsAdmin] = useState(false)
@@ -35,20 +35,21 @@ export default function App() {
     { id: 2, name: "Rian Aditya", email: "rian@email.com", telegram: "@rian_adit" },
   ])
 
-  // ================= PIPELINE NATIVE WEBSOCKET (FASTAPI HUGGING FACE) =================
+  // ================= PIPELINE SOCKET.IO (FASTAPI BACKEND) =================
   useEffect(() => {
-    // Connect ke WebSocket FastAPI
-    const ws = new WebSocket(WS_BASE_URL)
+    // Connect ke Socket.IO Server FastAPI
+    const socket = io(API_BASE_URL, {
+      transports: ["websocket", "polling"],
+    })
 
-    ws.onopen = () => {
-      console.log("⚡ Terhubung ke FastAPI Backend via WebSocket")
+    socket.on("connect", () => {
+      console.log("⚡ Terhubung ke FastAPI Backend via Socket.IO")
       setLastUpdated("Terhubung ke Server")
-    }
+    })
 
-    ws.onmessage = (event) => {
+    // Tangkap broadcast data real-time dari HiveMQ/MQTT Python
+    socket.on("geosense_update", (dataFromServer) => {
       try {
-        const dataFromServer = JSON.parse(event.data)
-        
         // 1. Update Status Kebencanaan (Aman / Siaga / Warning)
         if (dataFromServer.status) {
           setSystemStatus(dataFromServer.status)
@@ -62,8 +63,8 @@ export default function App() {
         setLastUpdated(`Live Sensor • ${timeStr} WIB`)
 
         // 3. Update Nilai Getaran & Streaming Chart Data
-        if (dataFromServer.vibration !== undefined) {
-          const ampVal = parseFloat(dataFromServer.vibration)
+        if (dataFromServer.vibration !== undefined || dataFromServer.p2p_amplitude !== undefined) {
+          const ampVal = parseFloat(dataFromServer.vibration || dataFromServer.p2p_amplitude || 0)
           setLiveVibration(ampVal)
 
           // Masukkan data baru ke antrean grafik (Simpan 10 data terakhir)
@@ -73,23 +74,22 @@ export default function App() {
           })
         }
 
+        if (dataFromServer.aktivitas) {
+          setMlActivity(dataFromServer.aktivitas)
+        }
+
       } catch (error) {
         console.error("Gagal membaca payload data:", error)
       }
-    }
+    })
 
-    ws.onerror = (err) => {
-      console.error("⚠️ WebSocket Error:", err)
-      setLastUpdated("Error Server")
-    }
-
-    ws.onclose = () => {
+    socket.on("disconnect", () => {
       console.warn("⚠️ Koneksi ke server terputus")
       setLastUpdated("Server Offline")
-    }
+    })
 
     return () => {
-      ws.close()
+      socket.disconnect()
     }
   }, [])
 
@@ -114,7 +114,7 @@ export default function App() {
     setLastUpdated(`Dipaksa Admin • ${timeString} WIB`)
     
     try {
-      // Tembak API Backend FastAPI di Hugging Face
+      // Tembak API Backend FastAPI
       await fetch(`${API_BASE_URL}/api/admin/override?status=${status}`, {
         method: "POST",
         headers: {

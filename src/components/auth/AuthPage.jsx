@@ -3,47 +3,102 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-// 1. IMPORT LIBRARY GOOGLE AUTH RESMI
 import { GoogleLogin } from "@react-oauth/google"
 
-// --- CONSTANT URL BACKEND HUGGING FACE ---
-const API_BASE_URL = "https://aruuna-geosense-backend.hf.space"
+// REVISI: Menggunakan env variable dengan fallback ke localhost
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 
 export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackToDashboard }) {
   const [activeTab, setActiveTab] = useState(initialTab) 
-  const [chooseAdmin, setChooseAdmin] = useState(false) // false = User, true = Admin
+  const [chooseAdmin, setChooseAdmin] = useState(false)
 
-  // State Manajemen Google Login Flow
+  // State untuk Onboarding Google
   const [isOnboarding, setIsOnboarding] = useState(false) 
   const [googleUser, setGoogleUser] = useState({ name: "", email: "" }) 
   const [telegramOnboarding, setTelegramOnboarding] = useState("")
   const [fullnameOnboarding, setFullnameOnboarding] = useState("")
 
-  
-  // 1. LOGIN MANUAL (EMAIL + PASSWORD)
-  const handleLogin = (e) => {
+  // REVISI: State untuk Form Login Manual
+  const [loginEmail, setLoginEmail] = useState("")
+  const [loginPassword, setLoginPassword] = useState("")
+
+  // REVISI: State untuk Form Sign Up Manual
+  const [signupFullname, setSignupFullname] = useState("")
+  const [signupEmail, setSignupEmail] = useState("")
+  const [signupPassword, setSignupPassword] = useState("")
+  const [signupTelegram, setSignupTelegram] = useState("")
+
+  // 1. HANDLER LOGIN MANUAL
+  const handleLogin = async (e) => {
     e.preventDefault()
-    // Mengirimkan status role dan nama dummy default untuk login manual
-    onLoginSuccess(chooseAdmin, chooseAdmin ? "Admin Geosense" : "User Manual")
+    
+    try {
+      // Jika ingin menghubungkan ke API login FastAPI:
+      /*
+      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: loginEmail, password: loginPassword, is_admin: chooseAdmin })
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.detail || "Login gagal")
+      onLoginSuccess(result.is_admin, result.name)
+      */
+
+      // Fallback lokal sementara:
+      onLoginSuccess(chooseAdmin, chooseAdmin ? "Admin Geosense" : (loginEmail.split("@")[0] || "User Manual"))
+    } catch (err) {
+      console.error("Gagal Login:", err)
+      alert(err.message || "Terjadi kesalahan saat login.")
+    }
   }
 
-  // 2. SIGN UP MANUAL
-  const handleSignUp = (e) => {
+  // 2. HANDLER SIGN UP MANUAL (REVISI: Sekarang terhubung ke Backend FastAPI)
+  const handleSignUp = async (e) => {
     e.preventDefault()
-    alert("Pendaftaran Berhasil! Silakan login menggunakan akun Anda.")
-    setActiveTab("login")
+    
+    const formattedTelegram = signupTelegram.startsWith("@") ? signupTelegram : `@${signupTelegram}`
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullname: signupFullname,
+          email: signupEmail,
+          password: signupPassword,
+          telegram: formattedTelegram
+        })
+      })
+
+      const result = await response.json()
+
+      if (response.ok) {
+        alert("Pendaftaran Berhasil! Silakan login menggunakan akun Anda.")
+        // Reset Form Sign Up
+        setSignupFullname("")
+        setSignupEmail("")
+        setSignupPassword("")
+        setSignupTelegram("")
+        setActiveTab("login")
+      } else {
+        alert(result.detail || "Gagal melakukan pendaftaran.")
+      }
+    } catch (err) {
+      console.error("Gagal Pendaftaran:", err)
+      alert("Terjadi kesalahan jaringan saat mendaftar.")
+    }
   }
 
-  // 3. HANDLER GOOGLE LOGIN REAL (DIPANGGIL SAAT GOOGLE BERHASIL AUTH)
+  // 3. HANDLER GOOGLE LOGIN REAL
   const handleGoogleSuccess = async (credentialResponse) => {
     const tokenDariGoogle = credentialResponse.credential
     
     try {
-      // Kirim ID Token mentah ke backend FastAPI di Hugging Face
       const response = await fetch(`${API_BASE_URL}/api/auth/google`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: tokenDariGoogle })
+        body: JSON.stringify({ credential: tokenDariGoogle })
       })
       
       const result = await response.json()
@@ -54,26 +109,23 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
       }
 
       if (result.is_new_user) {
-        // --- KONDISI A: EMAIL BELUM ADA DI DATABASE ---
         setGoogleUser({ email: result.email, name: result.name })
-        setFullnameOnboarding(result.name) // Isi otomatis nama dari Google
-        setIsOnboarding(true) // Alihkan ke layar isi Telegram
+        setFullnameOnboarding(result.name)
+        setIsOnboarding(true)
       } else {
-        // --- KONDISI B: USER LAMA ATAU ADMIN ---
         onLoginSuccess(result.is_admin, result.name)
       }
     } catch (err) {
       console.error("Gagal koneksi ke backend:", err)
-      alert("Gagal terhubung ke server backend FastAPI Hugging Face.")
+      alert("Gagal terhubung ke server backend FastAPI.")
     }
   }
 
-  // 4. FUNGSI MENYIMPAN DATA ONBOARDING TELEGRAM KE DATABASE BACKEND
+  // 4. FUNGSI MENYIMPAN DATA ONBOARDING TELEGRAM
   const handleCompleteOnboarding = async (e) => {
     e.preventDefault()
     
     try {
-      // Kirim data lengkap ke backend Hugging Face untuk dimasukkan ke database
       const response = await fetch(`${API_BASE_URL}/api/auth/google/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -95,11 +147,11 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
       }
     } catch (err) {
       console.error("Gagal menyimpan onboarding:", err)
-      alert("Terjadi kesalahan jaringan saat mendaftarkan data Telegram.")
+      alert("Terjadi kesalahan jaringan saat mendaftar data Telegram.")
     }
   }
 
-  // ==================== TAMPILAN KHUSUS: ONBOARDING GOOGLE (USER BARU) ====================
+  // VIEW 1: FORM ONBOARDING TELEGRAM (JIKA USER GOOGLE BARU)
   if (isOnboarding) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F4F6F8] font-sans text-[#16425B] antialiased px-4 py-12">
@@ -167,12 +219,12 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
     )
   }
 
-  // ==================== TAMPILAN UTAMA (LOGIN / SIGN UP STANDARD) ====================
+  // VIEW 2: FORM UTAMA LOGIN & SIGN UP
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F4F6F8] font-sans text-[#16425B] antialiased px-4 py-12">
       <Card className="w-full max-w-md border border-[#D9DCD6]/30 bg-white shadow-[0_8px_30px_rgb(0,0,0,0.03)] rounded-2xl overflow-hidden">
         
-        {/* TAB NAVIGATION */}
+        {/* TAB SWITCHER */}
         <div className="grid grid-cols-2 border-b border-[#D9DCD6]/40 text-center bg-slate-50/50">
           <button
             onClick={() => setActiveTab("login")}
@@ -196,7 +248,7 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
           </button>
         </div>
 
-        {/* 1. TAMPILAN LOGIN */}
+        {/* --- TAB LOGIN --- */}
         {activeTab === "login" && (
           <>
             <CardHeader className="space-y-2 text-center pt-8">
@@ -209,7 +261,7 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
             </CardHeader>
             <CardContent className="space-y-5 px-6 pb-4">
               
-              {/* BUTTON PILIHAN ROLE (USER / ADMIN) */}
+              {/* TOGGLE USER / ADMIN */}
               <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F6F8] rounded-xl border border-[#D9DCD6]/40">
                 <button
                   type="button"
@@ -241,6 +293,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                   <Input 
                     id="email" 
                     type="email" 
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
                     placeholder="nama@email.com" 
                     className="rounded-xl border-[#D9DCD6]/60 focus-visible:ring-[#3A7CA5] placeholder:text-slate-400 text-sm py-5" 
                     required 
@@ -251,6 +305,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                   <Input 
                     id="password" 
                     type="password" 
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="••••••••" 
                     className="rounded-xl border-[#D9DCD6]/60 focus-visible:ring-[#3A7CA5] placeholder:text-slate-400 text-sm py-5" 
                     required 
@@ -268,27 +324,24 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                 </Button>
               </form>
 
-              {/* DIVIDER */}
               <div className="relative flex items-center justify-center py-2 text-[10px] font-bold uppercase tracking-widest text-[#3A7CA5]/60">
                 <div className="absolute w-full border-t border-[#D9DCD6]/40"></div>
                 <span className="relative bg-white px-3">atau</span>
               </div>
 
-              {/* 2. REAL GOOGLE LOGIN BUTTON */}
               <div className="flex justify-center w-full my-2">
                 <GoogleLogin
                   onSuccess={handleGoogleSuccess}
                   onError={() => alert("Autentikasi Google gagal.")}
                   theme="outline"
                   size="large"
-                  width="100%"
                 />
               </div>
             </CardContent>
           </>
         )}
 
-        {/* 2. TAMPILAN SIGN UP (KHUSUS USER) */}
+        {/* --- TAB SIGN UP --- */}
         {activeTab === "signup" && (
           <>
             <CardHeader className="space-y-2 text-center pt-8">
@@ -306,6 +359,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                   <Input 
                     id="fullname" 
                     type="text" 
+                    value={signupFullname}
+                    onChange={(e) => setSignupFullname(e.target.value)}
                     placeholder="Nama Lengkap Anda" 
                     className="rounded-xl border-[#D9DCD6]/60 focus-visible:ring-[#3A7CA5] placeholder:text-slate-400 text-sm py-5" 
                     required 
@@ -316,6 +371,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                   <Input 
                     id="signup-email" 
                     type="email" 
+                    value={signupEmail}
+                    onChange={(e) => setSignupEmail(e.target.value)}
                     placeholder="nama@email.com" 
                     className="rounded-xl border-[#D9DCD6]/60 focus-visible:ring-[#3A7CA5] placeholder:text-slate-400 text-sm py-5" 
                     required 
@@ -326,6 +383,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                   <Input 
                     id="signup-password" 
                     type="password" 
+                    value={signupPassword}
+                    onChange={(e) => setSignupPassword(e.target.value)}
                     placeholder="••••••••" 
                     className="rounded-xl border-[#D9DCD6]/60 focus-visible:ring-[#3A7CA5] placeholder:text-slate-400 text-sm py-5" 
                     required 
@@ -340,6 +399,8 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                     <Input 
                       id="telegram" 
                       type="text" 
+                      value={signupTelegram}
+                      onChange={(e) => setSignupTelegram(e.target.value)}
                       className="pl-8 rounded-xl border-[#D9DCD6]/60 focus-visible:ring-[#3A7CA5] placeholder:text-slate-400 text-sm py-5" 
                       placeholder="username_kamu" 
                       required 
@@ -354,13 +415,11 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
                 </Button>
               </form>
 
-              {/* DIVIDER */}
               <div className="relative flex items-center justify-center py-2 text-[10px] font-bold uppercase tracking-widest text-[#3A7CA5]/60">
                 <div className="absolute w-full border-t border-[#D9DCD6]/40"></div>
                 <span className="relative bg-white px-3">atau</span>
               </div>
 
-              {/* 3. REAL GOOGLE SIGN UP BUTTON */}
               <div className="flex justify-center w-full my-2">
                 <GoogleLogin
                   onSuccess={handleGoogleSuccess}
@@ -374,7 +433,6 @@ export default function AuthPage({ onLoginSuccess, initialTab = "login", onBackT
           </>
         )}
         
-        {/* FOOTER */}
         <div className="text-center pb-6 pt-4 bg-slate-50/30 border-t border-[#D9DCD6]/20">
           <button 
             onClick={onBackToDashboard} 
